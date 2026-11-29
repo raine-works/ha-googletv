@@ -2,9 +2,7 @@
 
 ## Raineworks base rules
 
-This repository follows Raineworks' base rules, in [`.raineworks/base.md`](.raineworks/base.md): read them before
-changing anything. They're a copy of `base.md` in `raine-works/agents`, kept current by its sync: change them there,
-not here. Where this file is more specific, it wins.
+This repository follows Raineworks' base rules, in [`.raineworks/base.md`](.raineworks/base.md).
 
 @.raineworks/base.md
 
