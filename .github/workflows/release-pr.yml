@@ -16,7 +16,7 @@ permissions:
 jobs:
   release-pr:
     name: Release pull request
-    uses: raine-works/agents/.github/workflows/release-pr.yml@8ef4df2732bff8e05f06fd3c99a6d0f9da572f1c # raine-works/agents master
+    uses: raine-works/agents/.github/workflows/release-pr.yml@2a9366354620618068a1c8a0f299f5169651dd57 # raine-works/agents master
     secrets: inherit
     # The integration's manifest carries the version (the TV app takes its version from it too), and the TV app and
     # its protocol ship with the integration.
