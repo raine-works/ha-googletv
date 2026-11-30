@@ -666,12 +666,11 @@ class GoogleTvMediaPlayer(GoogleTvEntity, MediaPlayerEntity):
             if change == 0:
                 return
             key = "VOLUME_UP" if change > 0 else "VOLUME_DOWN"
-            await self._run(
-                self.coordinator.client.async_keys(
-                    key, min(abs(change), MAX_VOLUME_STEPS)
-                )
-            )
-            self._volume_set = (current + change / steps, time.monotonic())
+            presses = min(abs(change), MAX_VOLUME_STEPS)
+            await self._run(self.coordinator.client.async_keys(key, presses))
+            # Where the presses actually took it (capped on a scale over 100)
+            moved = presses if change > 0 else -presses
+            self._volume_set = (current + moved / steps, time.monotonic())
 
     async def async_mute_volume(self, mute: bool) -> None:
         """Mute or unmute (the TV's mute key toggles, so only when it changes)."""
