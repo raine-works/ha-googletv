@@ -78,6 +78,8 @@ _LOGGER = logging.getLogger(__name__)
 
 # The TV app: the APK's download, and pairing with it once it's installed
 BRIDGE_APK_MAX_BYTES = 100 * 1024 * 1024
+# A TV app update that failed is tried again (the next time it connects) after
+UPDATE_RETRY = timedelta(minutes=10)
 BRIDGE_DOWNLOAD_TIMEOUT = aiohttp.ClientTimeout(total=180)
 BRIDGE_PAIRING_ATTEMPTS = 6
 BRIDGE_PAIRING_RETRY_S = 2
@@ -263,8 +265,10 @@ class GoogleTvCoordinator(DataUpdateCoordinator[GoogleTvData]):
         # The copy of the app's data it says it has now (None: not said yet,
         # or an app from before 2.7)
         self._bridge_data_id: str | None = None
-        # The integration version an update of the app was last tried for
-        self._update_tried: str | None = None
+        # The TV app's update: the version being installed (one at a time), and
+        # when a failed one may be tried again
+        self._updating: str | None = None
+        self._update_retry_at: datetime | None = None
         # What the app can do (its info's features), and whether it has the
         # TV user's token for cameras over WebRTC
         self._bridge_features: set[str] = set()
@@ -391,7 +395,10 @@ class GoogleTvCoordinator(DataUpdateCoordinator[GoogleTvData]):
         await self._async_update_bridge_if_old(info)
 
     async def _async_update_bridge_if_old(self, info: dict[str, Any]) -> None:
-        """An app older than the integration: updated over ADB, once per version.
+        """An app older than the integration: updated over ADB, checked every time
+        the app connects (its hello) or its list is read. One that fails (the TV
+        asleep, a download cut short) is tried again after UPDATE_RETRY, so no TV
+        is left on an old app until Home Assistant restarts.
 
         Through the app alone (no ADB), a repair says to update it.
         """
@@ -416,9 +423,15 @@ class GoogleTvCoordinator(DataUpdateCoordinator[GoogleTvData]):
                 },
             )
             return
-        if self._update_tried == ours:
+        now = dt_util.utcnow()
+        if self._updating is not None or (
+            self._update_retry_at is not None and now < self._update_retry_at
+        ):
             return
-        self._update_tried = ours
+        self._updating = ours
+        # Not again before UPDATE_RETRY, whether it fails or the app still says
+        # it's old after (never one install after another)
+        self._update_retry_at = now + UPDATE_RETRY
         _LOGGER.info(
             "Updating the TV app on %s from %s to %s", self.client.host, theirs, ours
         )
@@ -426,11 +439,14 @@ class GoogleTvCoordinator(DataUpdateCoordinator[GoogleTvData]):
             await self.async_install_bridge(f"{BRIDGE_RELEASES_URL}/v{ours}/{APK_NAME}")
         except HomeAssistantError as err:
             _LOGGER.warning(
-                "Couldn't update the TV app on %s to %s: %s",
+                "Couldn't update the TV app on %s to %s (tried again in %s): %s",
                 self.client.host,
                 ours,
+                UPDATE_RETRY,
                 err,
             )
+        finally:
+            self._updating = None
 
     # Apps' rules: which Home Assistant leaves out, which pop-ups don't show over
 

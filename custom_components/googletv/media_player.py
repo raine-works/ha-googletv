@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Coroutine
 from datetime import datetime
 import logging
+import time
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -48,6 +50,12 @@ from .entity import GoogleTvEntity
 from .parsers import MUSIC_APPS, PLAYBACK_PAUSED, App, TvInput, app_name
 
 _LOGGER = logging.getLogger(__name__)
+
+# The most volume key presses one change makes (a whole scale on a TV of 100)
+MAX_VOLUME_STEPS = 100
+# How long a level just set stands in for what the TV last said (until it's read
+# again), so a second change counts from the first, never overshoots
+VOLUME_SETTLE_S = 3.0
 
 # play_media's types beyond Home Assistant's own: an app by package, an input by id
 MEDIA_TYPE_APP = "app"
@@ -245,6 +253,9 @@ class GoogleTvMediaPlayer(GoogleTvEntity, MediaPlayerEntity):
     def __init__(self, coordinator: GoogleTvCoordinator) -> None:
         """Initialize the media player."""
         super().__init__(coordinator, "media_player")
+        # Volume changes one at a time, each from the level the one before set
+        self._volume_lock = asyncio.Lock()
+        self._volume_set: tuple[float, float] | None = None
         if coordinator.app_only:
             # An app can't turn the TV off, nor wake it from standby
             self._attr_supported_features &= ~(
@@ -632,12 +643,34 @@ class GoogleTvMediaPlayer(GoogleTvEntity, MediaPlayerEntity):
         await self._run(self.coordinator.client.async_key("VOLUME_DOWN"))
 
     async def async_set_volume_level(self, volume: float) -> None:
-        """Set the volume."""
-        await self._run(
-            self.coordinator.client.async_set_volume(
-                volume, self._state.volume_max or 100
-            )
-        )
+        """Set the volume, by its keys: as many steps up or down as it takes.
+
+        Many TVs (TCL's among them) ignore Android's set-the-level call, while
+        their volume keys always work; from an unknown level, the level is set.
+        """
+        async with self._volume_lock:
+            steps = self._state.volume_max or 100
+            target = max(0.0, min(1.0, volume))
+            current = self._state.volume
+            # The TV's level is read again only a moment after a change: until
+            # then, the level the last change set (a slider's quick second drag
+            # counts from it, rather than pressing the same steps twice)
+            if self._volume_set is not None:
+                level, at = self._volume_set
+                if time.monotonic() - at < VOLUME_SETTLE_S:
+                    current = level
+            if current is None:
+                await self._run(self.coordinator.client.async_set_volume(target, steps))
+                return
+            change = round((target - current) * steps)
+            if change == 0:
+                return
+            key = "VOLUME_UP" if change > 0 else "VOLUME_DOWN"
+            presses = min(abs(change), MAX_VOLUME_STEPS)
+            await self._run(self.coordinator.client.async_keys(key, presses))
+            # Where the presses actually took it (capped on a scale over 100)
+            moved = presses if change > 0 else -presses
+            self._volume_set = (current + moved / steps, time.monotonic())
 
     async def async_mute_volume(self, mute: bool) -> None:
         """Mute or unmute (the TV's mute key toggles, so only when it changes)."""

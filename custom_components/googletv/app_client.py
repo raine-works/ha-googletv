@@ -158,6 +158,11 @@ class AppClient:
             raise NeedsAdbError(f"{key} needs ADB (network debugging)")
         await self._post("/api/key", {"key": key})
 
+    async def async_keys(self, key: str, count: int) -> None:
+        """Press a key ``count`` times (a volume step each)."""
+        for _ in range(max(0, count)):
+            await self.async_key(key)
+
     async def async_launch_app(self, package: str, activity: str | None = None) -> None:
         """Open an app by its launcher entry."""
         await self._post("/api/launch", {"package": package})
