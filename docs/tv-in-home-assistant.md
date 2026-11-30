@@ -12,7 +12,7 @@ Each TV is a device with these entities.
 | Sources | Every app in the TV's launcher, then its HDMI inputs, by their names on the TV ("Xbox"; "HDMI 2" when unnamed). `source` is the input on screen, else the app in front. A device on HDMI-CEC's own input counts as its port's input |
 | Now playing | Title, artist or show and position, from the TV's media sessions, with no Cast needed |
 | Artwork | A song's cover (iTunes), a show's poster (TVmaze) or a film's poster (Google Play, else Wikipedia), else the app's icon. On an HDMI input: its icon on its colour (an Xbox's logo on Xbox green), with the input's name as the title |
-| Volume | The TV's media volume as a level: set, step, mute |
+| Volume | The TV's media volume as a level: set, step, mute. A level is reached by volume key presses (many TVs, TCL's among them, ignore Android's set-the-level call) |
 | Controls | Turn on / off, play, pause, stop, next, previous, select source |
 | Media | Browse and play Home Assistant's media, announcements, and apps, inputs and links: see [Media and dashboards](media-and-dashboards.md) |
 | Attributes | `app_id`, `app_name`, `apps` (package, name and icon), `inputs` (id, port, name, icon, kind, CEC device), `input`, `media_app`, `tv_bridge` (the TV app: `paired`, `installed` or `not_installed`) |

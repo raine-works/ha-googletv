@@ -50,6 +50,8 @@ from .parsers import MUSIC_APPS, PLAYBACK_PAUSED, App, TvInput, app_name
 _LOGGER = logging.getLogger(__name__)
 
 # play_media's types beyond Home Assistant's own: an app by package, an input by id
+# The most volume key presses one change makes (a whole scale on a TV of 100)
+MAX_VOLUME_STEPS = 100
 MEDIA_TYPE_APP = "app"
 MEDIA_TYPE_INPUT = "input"
 
@@ -632,11 +634,22 @@ class GoogleTvMediaPlayer(GoogleTvEntity, MediaPlayerEntity):
         await self._run(self.coordinator.client.async_key("VOLUME_DOWN"))
 
     async def async_set_volume_level(self, volume: float) -> None:
-        """Set the volume."""
+        """Set the volume, by its keys: as many steps up or down as it takes.
+
+        Many TVs (TCL's among them) ignore Android's set-the-level call, while
+        their volume keys always work; from an unknown level, the level is set.
+        """
+        steps = self._state.volume_max or 100
+        current = self._state.volume
+        if current is None:
+            await self._run(self.coordinator.client.async_set_volume(volume, steps))
+            return
+        change = round((max(0.0, min(1.0, volume)) - current) * steps)
+        if change == 0:
+            return
+        key = "VOLUME_UP" if change > 0 else "VOLUME_DOWN"
         await self._run(
-            self.coordinator.client.async_set_volume(
-                volume, self._state.volume_max or 100
-            )
+            self.coordinator.client.async_keys(key, min(abs(change), MAX_VOLUME_STEPS))
         )
 
     async def async_mute_volume(self, mute: bool) -> None:

@@ -83,6 +83,11 @@ async def test_commands_are_checked_and_quoted() -> None:
         await client.async_key("²")
     await client.async_set_volume(0.5, 15)
     assert device.shell.await_args.args[0].endswith("--set 8")
+    # Volume steps: every press in one command
+    await client.async_keys("VOLUME_UP", 3)
+    assert device.shell.await_args.args[0] == "input keyevent 24 24 24"
+    with pytest.raises(GoogleTvError):
+        await client.async_keys("NOT_A_KEY", 2)
 
 
 _MISMATCH = (

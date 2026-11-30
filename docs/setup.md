@@ -18,7 +18,9 @@ through its app at any time.
 
 After that there's nothing to look after. Over ADB, Home Assistant keeps
 the TV app at the integration's version: update the integration in the Home Assistant Marketplace and
-the TV follows by itself.
+the TV follows by itself. It checks every time the TV app connects (after the TV wakes, or the app
+restarts); an update that fails (the TV asleep, a download cut short) is tried again 10 minutes
+later, so no TV stays on an old app.
 Through the app alone, a repair says when the TV app is behind.
 
 ## With the TV app (no developer mode)

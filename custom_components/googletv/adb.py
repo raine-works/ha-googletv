@@ -288,6 +288,14 @@ class GoogleTvClient:
             code = int(key)
         await self.async_shell(f"input keyevent {code}")
 
+    async def async_keys(self, key: str, count: int) -> None:
+        """Press a key ``count`` times, in one command (a volume step each)."""
+        code = KEYCODES.get(key.upper().removeprefix("KEYCODE_"))
+        if code is None:
+            raise GoogleTvError(f"Unknown key: {key}")
+        if count > 0:
+            await self.async_shell("input keyevent " + " ".join([str(code)] * count))
+
     async def async_launch_app(self, package: str, activity: str | None = None) -> None:
         """Open an app by its launch screen (no Play Store link, so every app opens)."""
         if not _PACKAGE.fullmatch(package) or (

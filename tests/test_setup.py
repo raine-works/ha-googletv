@@ -448,10 +448,15 @@ async def test_commands_reach_the_tv(
     client.async_select_input.assert_awaited_with(
         "com.tcl.tvinput/.TvPassThroughService/HW16"
     )
+    # A level, by the volume keys (many TVs ignore Android's set-the-level call)
+    now = hass.states.get(target["entity_id"]).attributes["volume_level"]
     await hass.services.async_call(
         "media_player", "volume_set", {**target, "volume_level": 0.3}, blocking=True
     )
-    client.async_set_volume.assert_awaited_with(0.3, 100)
+    steps = round((0.3 - now) * 100)
+    client.async_keys.assert_awaited_with(
+        "VOLUME_UP" if steps > 0 else "VOLUME_DOWN", abs(steps)
+    )
     await hass.services.async_call(
         "remote",
         "send_command",
@@ -560,13 +565,27 @@ async def test_volume_on_the_tvs_own_scale(
         parse_state(LOTTS_TCL_POLL), volume_max=15
     )
     await _set_up(hass, client)
+    now = hass.states.get("media_player.lott_s_tv").attributes["volume_level"]
     await hass.services.async_call(
         "media_player",
         "volume_set",
         {"entity_id": "media_player.lott_s_tv", "volume_level": 0.4},
         blocking=True,
     )
-    client.async_set_volume.assert_awaited_with(0.4, 15)
+    # On its own scale of 15: a key press is a fifteenth
+    steps = round((0.4 - now) * 15)
+    client.async_keys.assert_awaited_with(
+        "VOLUME_UP" if steps > 0 else "VOLUME_DOWN", abs(steps)
+    )
+    # Already there: no key at all
+    client.async_keys.reset_mock()
+    await hass.services.async_call(
+        "media_player",
+        "volume_set",
+        {"entity_id": "media_player.lott_s_tv", "volume_level": now},
+        blocking=True,
+    )
+    client.async_keys.assert_not_awaited()
 
 
 async def test_diagnostic_sensors(
@@ -1873,13 +1892,23 @@ async def test_a_tv_through_its_app_alone(
         blocking=True,
     )
     assert _bridge_calls(web, "/api/key")[-1][2] == {"key": "MEDIA_PAUSE"}
+    # A level, by the app's volume keys: one press a step
+    now = hass.states.get("media_player.lott_s_tv").attributes["volume_level"]
+    before = len(_bridge_calls(web, "/api/key"))
     await hass.services.async_call(
         "media_player",
         "volume_set",
         {"entity_id": "media_player.lott_s_tv", "volume_level": 0.5},
         blocking=True,
     )
-    assert _bridge_calls(web, "/api/volume")[-1][2] == {"level": 0.5}
+    presses = _bridge_calls(web, "/api/key")[before:]
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    scale = entry.runtime_data.data.state.volume_max or 100
+    steps = round((0.5 - now) * scale)
+    assert steps and len(presses) == abs(steps)
+    assert {p[2]["key"] for p in presses} == {
+        "VOLUME_UP" if steps > 0 else "VOLUME_DOWN"
+    }
     await hass.services.async_call(
         "media_player",
         "select_source",
@@ -2073,6 +2102,38 @@ async def test_an_old_tv_app_is_updated_over_adb(
     await hass.async_block_till_done()
     # The integration's own version, once
     client.async_install_apk.assert_awaited_once_with(apk)
+
+
+async def test_a_failed_tv_app_update_is_tried_again(
+    hass: HomeAssistant, client: AsyncMock, web: AiohttpClientMocker, freezer
+) -> None:
+    """The update failed (the TV asleep, a download cut short): tried again the
+    next time the app connects after UPDATE_RETRY, not left old until Home
+    Assistant restarts; never again sooner."""
+    from custom_components.googletv import coordinator as module
+    from custom_components.googletv.adb import GoogleTvError
+    from custom_components.googletv.bridge import APK_NAME, BRIDGE_RELEASES_URL
+
+    url = f"{BRIDGE_RELEASES_URL}/v{VERSION}/{APK_NAME}"
+    apk = b"PK\x03\x04 the new app" * 1000
+    web.get(url, content=apk)
+    web.get(f"{url}.sha256", text=hashlib.sha256(apk).hexdigest())
+    _old_app(web)
+    client.async_shell.return_value = "package:com.raineworks.tvbridge\n"
+    client.async_install_apk.side_effect = [GoogleTvError("asleep"), None]
+    entry = await _paired(hass, client, web)
+    await hass.async_block_till_done()
+    assert client.async_install_apk.await_count == 1
+    coordinator = entry.runtime_data
+    old = {"app_version": "2.3.0", "features": []}
+    # Connected again at once: not yet
+    await coordinator._async_after_bridge_info(old)
+    assert client.async_install_apk.await_count == 1
+    # After the wait: tried again
+    freezer.tick(module.UPDATE_RETRY)
+    await coordinator._async_after_bridge_info(old)
+    await hass.async_block_till_done()
+    assert client.async_install_apk.await_count == 2
 
 
 async def test_an_old_tv_app_without_adb_is_a_repair(
