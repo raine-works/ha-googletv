@@ -577,12 +577,30 @@ async def test_volume_on_the_tvs_own_scale(
     client.async_keys.assert_awaited_with(
         "VOLUME_UP" if steps > 0 else "VOLUME_DOWN", abs(steps)
     )
+    # A second change before the TV is read again counts from the level the one
+    # before set, never from the old one: up to 0.8, then down to 0.6 is down 3
+    # (from the old level it'd be up, and overshoot)
+    await hass.services.async_call(
+        "media_player",
+        "volume_set",
+        {"entity_id": "media_player.lott_s_tv", "volume_level": 0.8},
+        blocking=True,
+    )
+    client.async_keys.reset_mock()
+    await hass.services.async_call(
+        "media_player",
+        "volume_set",
+        {"entity_id": "media_player.lott_s_tv", "volume_level": 0.6},
+        blocking=True,
+    )
+    assert hass.states.get("media_player.lott_s_tv").attributes["volume_level"] < 0.6
+    client.async_keys.assert_awaited_once_with("VOLUME_DOWN", 3)
     # Already there: no key at all
     client.async_keys.reset_mock()
     await hass.services.async_call(
         "media_player",
         "volume_set",
-        {"entity_id": "media_player.lott_s_tv", "volume_level": now},
+        {"entity_id": "media_player.lott_s_tv", "volume_level": 0.6},
         blocking=True,
     )
     client.async_keys.assert_not_awaited()

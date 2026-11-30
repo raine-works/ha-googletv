@@ -265,7 +265,6 @@ class GoogleTvCoordinator(DataUpdateCoordinator[GoogleTvData]):
         # The copy of the app's data it says it has now (None: not said yet,
         # or an app from before 2.7)
         self._bridge_data_id: str | None = None
-        # The integration version an update of the app was last tried for
         # The TV app's update: the version being installed (one at a time), and
         # when a failed one may be tried again
         self._updating: str | None = None
