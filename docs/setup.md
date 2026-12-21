@@ -2,7 +2,7 @@
 
 [![Open your Home Assistant instance and open this repository in the Home Assistant Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=raine-works&repository=ha-googletv&category=integration)
 
-Requires Home Assistant 2025.2 or newer.
+Requires Home Assistant 2026.8 or newer.
 
 ## Install the integration
 

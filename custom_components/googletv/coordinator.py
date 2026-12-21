@@ -207,8 +207,6 @@ class GoogleTvCoordinator(DataUpdateCoordinator[GoogleTvData]):
         self.client = client
         self.props = props
         self.lookups = lookups
-        # The options it was set up with (a change to them reloads it)
-        self.options = dict(entry.options)
         # Through the TV app alone (no ADB): the app is the connection
         self.app_only = isinstance(client, AppClient)
         self.bridge = (
@@ -900,10 +898,9 @@ class GoogleTvCoordinator(DataUpdateCoordinator[GoogleTvData]):
             self._apps_read_at = None
             self.hass.async_create_task(self.async_request_refresh())
         data = {k: v for k, v in event.items() if k != "time"}
-        if device := dr.async_get(self.hass).async_get_device(
-            identifiers={
-                (DOMAIN, self.config_entry.unique_id or self.config_entry.entry_id)
-            }
+        entry = self.config_entry
+        if device := dr.async_get(self.hass).async_get_device_by_identifier(
+            (DOMAIN, entry.unique_id or entry.entry_id), entry.entry_id
         ):
             data["device_id"] = device.id
         self.hass.bus.async_fire(EVENT_TYPE, data)

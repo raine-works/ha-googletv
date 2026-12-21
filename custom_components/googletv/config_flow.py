@@ -35,7 +35,7 @@ from homeassistant.config_entries import (
     ConfigEntryState,
     ConfigFlow,
     ConfigFlowResult,
-    OptionsFlow,
+    OptionsFlowWithReload,
 )
 from homeassistant.const import CONF_HOST, CONF_NAME, CONF_PORT
 from homeassistant.core import callback
@@ -636,8 +636,11 @@ class GoogleTvConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_create_entry(title=title, data=data)
 
 
-class GoogleTvOptionsFlow(OptionsFlow):
-    """Online lookups, dashboards' controls, and the TV's apps."""
+class GoogleTvOptionsFlow(OptionsFlowWithReload):
+    """Online lookups, dashboards' controls, and the TV's apps.
+
+    The TV is set up again when its options change.
+    """
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None

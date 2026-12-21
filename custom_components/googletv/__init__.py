@@ -136,7 +136,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: GoogleTvConfigEntry) -> 
         await coordinator.async_stop_live()
         await client.async_close()
         raise
-    entry.async_on_unload(entry.add_update_listener(_async_options_updated))
     _remove_apps_device(hass, entry)
     return True
 
@@ -145,8 +144,10 @@ def _remove_apps_device(hass: HomeAssistant, entry: GoogleTvConfigEntry) -> None
     """The "<TV> Apps" device from before 2.4: its buttons are the TV's now."""
     registry = dr.async_get(hass)
     unique = entry.unique_id or entry.entry_id
-    device = registry.async_get_device(identifiers={(DOMAIN, f"{unique}_apps")})
-    tv = registry.async_get_device(identifiers={(DOMAIN, unique)})
+    device = registry.async_get_device_by_identifier(
+        (DOMAIN, f"{unique}_apps"), entry.entry_id
+    )
+    tv = registry.async_get_device_by_identifier((DOMAIN, unique), entry.entry_id)
     if device is None or tv is None:
         return
     # Disabled buttons weren't set up, so weren't moved: moved now, as removing
@@ -157,14 +158,6 @@ def _remove_apps_device(hass: HomeAssistant, entry: GoogleTvConfigEntry) -> None
     ):
         entities.async_update_entity(entity.entity_id, device_id=tv.id)
     registry.async_remove_device(device.id)
-
-
-async def _async_options_updated(
-    hass: HomeAssistant, entry: GoogleTvConfigEntry
-) -> None:
-    """Set the TV up again with its new options (not for its stored props)."""
-    if entry.options != entry.runtime_data.options:
-        await hass.config_entries.async_reload(entry.entry_id)
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: GoogleTvConfigEntry) -> None:

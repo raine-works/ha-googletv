@@ -72,7 +72,7 @@ artwork ([Privacy and security](docs/privacy-and-security.md)).
    choose **Allow** on the TV.
 
 [Setup](docs/setup.md) has every step, and what each way gives. Requires
-Home Assistant 2025.2 or newer.
+Home Assistant 2026.8 or newer.
 
 ## Documentation
 
