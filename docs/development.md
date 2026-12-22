@@ -28,7 +28,7 @@ one `requirements-test-ha.txt` pins. Raise adb-shell on purpose, in a change
 of its own, in both files at once.
 
 What runs the code is pinned too: `.python-version` holds the exact Python
-release (`3.13.18`) and `.java-version` the exact Temurin JDK that builds the
+release (`3.14.10`) and `.java-version` the exact Temurin JDK that builds the
 TV app (`17.0.21+9`). The Test, TV app and Release workflows and the shared
 setup action (`.github/actions/setup`) read them (`python-version-file`,
 `java-version-file`), and `tests/test_toolchain.py` checks both are exact and

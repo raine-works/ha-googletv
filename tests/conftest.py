@@ -7,7 +7,7 @@ Two kinds of tests live here:
   executing the package ``__init__`` (which imports Home Assistant and
   adb-shell), so they need neither installed.
 * ``test_config_flow.py`` — exercises the config flow with a real Home
-  Assistant instance via ``pytest-homeassistant-custom-component``, the TV
+  Assistant instance via ``pytest-homeassistant``, the TV
   mocked. Those tests skip themselves when that harness is not installed.
 """
 
@@ -27,9 +27,9 @@ if str(_ROOT) not in sys.path:
 # Register the Home Assistant test plugin only when it is available, so the
 # lightweight unit environment (no Home Assistant) still collects cleanly.
 try:  # noqa: SIM105
-    import pytest_homeassistant_custom_component  # noqa: F401
+    import pytest_homeassistant  # noqa: F401
 
-    pytest_plugins = ("pytest_homeassistant_custom_component",)
+    pytest_plugins = ("pytest_homeassistant",)
 except ImportError:
     pass
 

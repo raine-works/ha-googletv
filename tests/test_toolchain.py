@@ -29,7 +29,7 @@ def _pin(path: pathlib.Path) -> str:
 def test_python_version_is_exact() -> None:
     """``.python-version`` names a full ``major.minor.patch`` release."""
     assert re.fullmatch(r"3\.\d+\.\d+", _pin(_PYTHON_VERSION)), (
-        f"{_PYTHON_VERSION.name} isn't an exact release such as 3.13.18"
+        f"{_PYTHON_VERSION.name} isn't an exact release such as 3.14.10"
     )
 
 

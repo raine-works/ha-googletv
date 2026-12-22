@@ -1,10 +1,12 @@
 {
   "domain": "googletv",
   "name": "Google TV by Raineworks",
+  "categories": ["media_entertainment.tv_streaming"],
   "codeowners": [
     "@raine-works"
   ],
   "config_flow": true,
+  "connectivity": ["network"],
   "dependencies": [
     "http",
     "media_source",

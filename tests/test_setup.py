@@ -15,16 +15,16 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-pytest.importorskip("pytest_homeassistant_custom_component")
+pytest.importorskip("pytest_homeassistant")
 
 from homeassistant.const import CONF_HOST, CONF_PORT  # noqa: E402
 from homeassistant.core import HomeAssistant  # noqa: E402
 from homeassistant.util import dt as dt_util  # noqa: E402
-from pytest_homeassistant_custom_component.common import (  # noqa: E402
+from pytest_homeassistant.common import (  # noqa: E402
     MockConfigEntry,
     async_fire_time_changed,
 )
-from pytest_homeassistant_custom_component.test_util.aiohttp import (  # noqa: E402
+from pytest_homeassistant.test_util.aiohttp import (  # noqa: E402
     AiohttpClientMocker,
 )
 from test_parsers import LOTTS_TCL_POLL  # noqa: E402
@@ -196,6 +196,57 @@ async def _set_up(
     return entry
 
 
+async def test_only_changed_options_set_the_tv_up_again(
+    hass: HomeAssistant,
+    client: AsyncMock,
+    web: AiohttpClientMocker,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """What it learns of the TV keeps it running; new options, or pairing anew, reload."""
+    entry = await _set_up(hass, client)
+    first = entry.runtime_data
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, "props": {"model": "55R655"}}
+    )
+    await hass.async_block_till_done()
+    assert entry.runtime_data is first
+
+    with patch(
+        "custom_components.googletv.async_get_client",
+        AsyncMock(return_value=client),
+    ):
+        flow = await hass.config_entries.options.async_init(entry.entry_id)
+        flow = await hass.config_entries.options.async_configure(
+            flow["flow_id"], {"next_step_id": "general"}
+        )
+        await hass.config_entries.options.async_configure(
+            flow["flow_id"], {"online_lookups": False, "dashboard_controls": True}
+        )
+        await hass.async_block_till_done()
+    second = entry.runtime_data
+    assert second is not first
+    assert entry.options["dashboard_controls"] is True
+
+    client.async_pair = AsyncMock(return_value={"wifi_mac": "aa:bb:cc:dd:ee:ff"})
+    flow = await entry.start_reauth_flow(hass)
+    with (
+        patch(
+            "custom_components.googletv.config_flow.async_get_client",
+            AsyncMock(return_value=client),
+        ),
+        patch(
+            "custom_components.googletv.async_get_client",
+            AsyncMock(return_value=client),
+        ),
+    ):
+        flow = await hass.config_entries.flow.async_configure(flow["flow_id"], {})
+        await hass.async_block_till_done()
+    assert flow["reason"] == "reauth_successful"
+    assert entry.runtime_data is not second
+    # Home Assistant refuses a reload that an update listener should have done
+    assert "has an update listener" not in caplog.text
+
+
 async def test_the_tv_on_its_xbox_input(
     hass: HomeAssistant, client: AsyncMock, web: AiohttpClientMocker
 ) -> None:
@@ -257,10 +308,11 @@ async def test_the_apps_are_on_the_tv_device(
 ) -> None:
     from homeassistant.helpers import device_registry as dr, entity_registry as er
 
-    await _set_up(hass, client)
+    entry = await _set_up(hass, client)
     devices, entities = dr.async_get(hass), er.async_get(hass)
-    tv = devices.async_get_device(identifiers={(DOMAIN, "X1")})
-    assert devices.async_get_device(identifiers={(DOMAIN, "X1_apps")}) is None
+    tv = devices.async_get_device_by_identifier((DOMAIN, "X1"), entry.entry_id)
+    apps = devices.async_get_device_by_identifier((DOMAIN, "X1_apps"), entry.entry_id)
+    assert apps is None
     assert entities.async_get("button.lott_s_tv_app_netflix").device_id == tv.id
     assert entities.async_get("select.lott_s_tv_input").device_id == tv.id
     assert entities.async_get("button.lott_s_tv_remote_home").device_id == tv.id
@@ -308,7 +360,7 @@ async def test_the_apps_device_from_before_goes(
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
-    tv = devices.async_get_device(identifiers={(DOMAIN, "X1")})
+    tv = devices.async_get_device_by_identifier((DOMAIN, "X1"), entry.entry_id)
     assert devices.async_get(old.id) is None
     moved = entities.async_get(tcl.entity_id)
     assert moved.device_id == tv.id and moved.disabled
@@ -1655,7 +1707,9 @@ async def test_a_button_pressed_on_the_tv(
         }
     )
     await hass.async_block_till_done()
-    device = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, "X1")})
+    device = dr.async_get(hass).async_get_device_by_identifier(
+        (DOMAIN, "X1"), entry.entry_id
+    )
     assert [e.data for e in fired] == [
         {
             "type": "notification_action",
