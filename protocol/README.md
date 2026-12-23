@@ -8,7 +8,7 @@ the Home Assistant integration (`custom_components/googletv/`) calls.
   records `api` (this API's version), `version` (the app's), `id` (the TV's
   Android ID), `model`, `name` (the TV's name). Home Assistant discovers TVs
   by it, network debugging on or not.
-* **Auth**: every endpoint but `GET /api/info` and the two pairing ones needs
+* **Auth**: every endpoint but `GET /api/info` and the three pairing ones needs
   `Authorization: Bearer <token>`. A missing or unknown token is `401`.
 * **Errors**: a bad request is `400`, a wrong pairing code `403`, an unknown
   endpoint `404`, a body sent without a `Content-Length` `411`; the body is
@@ -43,7 +43,7 @@ the Home Assistant integration (`custom_components/googletv/`) calls.
 
 | Endpoint | Returns |
 | :--- | :--- |
-| `GET /api/info` | `{api, app_version, build, id, name, manufacturer, model, android, paired, data_id, features}`: `build` the commit it's built from, `id` the TV's Android ID, `data_id` this copy of the app's data (random, made on first use: a new one means its data went, reinstalled or cleared, and Home Assistant gives its rules back), `features` what this app can do (`events`, `confirm_pairing`, `device`, `hidden_apps`, `hidden_inputs`, `webrtc`, `popups`), `home_assistant_token` whether it has Home Assistant's token for WebRTC (`POST /api/home_assistant`) |
+| `GET /api/info` | `{api, app_version, build, id, name, manufacturer, model, android, paired, home_assistant_token, data_id, features}`: `build` the commit it's built from, `id` the TV's Android ID, `data_id` this copy of the app's data (random, made on first use: a new one means its data went, reinstalled or cleared, and Home Assistant gives its rules back), `features` what this app can do (`events`, `confirm_pairing`, `device`, `hidden_apps`, `hidden_inputs`, `webrtc`, `popups`), `home_assistant_token` whether it has Home Assistant's token for WebRTC (`POST /api/home_assistant`) |
 | `GET /api/events` | What happens on the TV, as it happens: see [Events](#events) |
 | `GET /api/state` | `{screen_on, foreground_app, uptime_ms, volume: {level, max, muted}, sessions, overlay_permission, usage_access, notification_access, network_debugging, instance, popups}`: `sessions` the media sessions (`package, state, position_ms, updated_ms, speed, title, subtitle, description`), null without notification access; `instance` changes when the app restarts (and has lost its pop-ups); `popups` the tags of those up now |
 | `GET /api/apps` | `{apps: [{package, activity, name}]}`: the launcher's apps |
@@ -70,7 +70,7 @@ the Home Assistant integration (`custom_components/googletv/`) calls.
 
 | Field | Default | |
 | :--- | :--- | :--- |
-| `title`, `message` | | Text; at least one of these, `image_url` or `video_url` |
+| `title`, `message` | | Text; at least one of these, `image_url`, `video_url` or `webrtc` |
 | `icon` | | The badge: `mdi:<name>` (Material Design Icons 7.4.47, bundled) or an http(s) image URL; the logo if not set |
 | `image_url` | | An image (http/https only), shown on the pop-up and in the panel; with `video_url`, the video's poster until its first frame |
 | `video_url` | | A video or live stream (http/https, HLS `.m3u8`, rtsp), played on the pop-up: a doorbell camera. A stream (HLS, rtsp) plays as it comes; anything else is a clip, downloaded whole first (up to 3 tries; a response that ends short is kept when it's a complete MP4), then looped from the file, which goes when the pop-up does |
@@ -126,8 +126,8 @@ An announcement plays for at most a minute; up to 8 wait their turn.
 ## Events
 
 `GET /api/events` streams JSON events, one a line (`application/x-ndjson`),
-for as long as the connection stays open. Every event has `type` and `time`
-(milliseconds since the epoch). Up to 4 streams at once (the oldest closes);
+for as long as the connection stays open. Every event has `type` and, but
+for `ping`, `time` (milliseconds since the epoch). Up to 4 streams at once (the oldest closes);
 a stream that stops reading loses its oldest events.
 
 | `type` | Fields | When |
@@ -140,5 +140,5 @@ a stream that stops reading loses its oldest events.
 | `notification_action` | `tag`, `action` | A notification's button was pressed (on a pop-up or in the panel); the notification comes down |
 | `notification_dismissed` | `tag`, `by` | A tagged notification came down on the TV: `by` is `remote` (Back on a card with buttons) or `timeout` |
 | `notification_failed` | `tag`, `media` (`image`, `icon`, `video`, `webrtc`), `reason` | Something on a notification didn't load: an image or icon, a clip or stream (`video`), or a camera over WebRTC (`reason` `no_token`, `auth_invalid`, `timeout`, …; it falls back to `video_url`) |
-| `player` | `state` (`opened`, `playing`, `paused`, `closed`), `kind`, `title` | The full-screen player |
-| `dashboard` | `state` (`opened`, `closed`), `url` | The dashboard view |
+| `player` | `state` (`opened`, `playing`, `paused`, `closed`), `kind` (but not when `closed`), `title` (when `opened`) | The full-screen player (an image only sends `closed`) |
+| `dashboard` | `state` (`opened`, `closed`), `url` (when `opened`) | The dashboard view |

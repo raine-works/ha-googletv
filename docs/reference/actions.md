@@ -6,7 +6,7 @@ Every action is registered by the integration (`custom_components/googletv/servi
 | :--- | :--- |
 | `googletv.notify` | A notification on the TV |
 | `googletv.dismiss_notifications` | Takes notifications down by tag, or all of them |
-| `googletv.set_notification_rules` | The apps and inputs pop-ups don't show over |
+| `googletv.set_notification_rules` | Whether pop-ups show, and the apps and inputs they don't show over |
 | `googletv.show_dashboard` | A Home Assistant dashboard full screen |
 | `googletv.install_tv_bridge` | Installs or updates the TV app over ADB |
 
@@ -59,6 +59,8 @@ Sets whether pop-ups show at all, the apps and inputs they don't show over, and 
 | `blocked_apps` | Apps by name (`Netflix`) or package (`com.netflix.ninja`); a list |
 | `blocked_inputs` | Inputs by name (`Xbox`, `HDMI 2`) or id; a list |
 | `when_blocked` | `panel` or `drop`: where a blocked pop-up goes |
+
+It returns the rules as they are now.
 
 ## googletv.show_dashboard
 

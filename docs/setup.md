@@ -79,8 +79,8 @@ TV app**, that does the same at a press. Not discovered? **Add integration
 **A TV connected through its app, given ADB later**: turn on network
 debugging (the TV app's **ADB** section has the steps, with each one's
 state), then
-in Home Assistant open the TV (Settings → Devices & services → Raineworks
-TV), choose **⋮ → Reconfigure**, then **Connect over ADB**. The
+in Home Assistant open the TV (Settings → Devices & services → Google TV by
+Raineworks), choose **⋮ → Reconfigure**, then **Connect over ADB**. The
 app's pairing stays.
 
 ## What each way gives
