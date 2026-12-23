@@ -1,9 +1,15 @@
 # Development
 
+The two sets of tests have requirements that clash, so each gets an
+environment of its own (as in CI):
 
 ```bash
+python -m venv .venv && . .venv/bin/activate
 pip install -r requirements-test.txt     # parser tests and ruff
+ruff check . && ruff format --check .
 pytest -q
+
+python -m venv .venv/ha && . .venv/ha/bin/activate
 pip install -r requirements-test-ha.txt  # with Home Assistant: config flow and setup
 pytest -q
 ```
@@ -41,6 +47,7 @@ The TV app's access checks are plain Kotlin, tested with JUnit without a TV
 or an emulator: `Access` (the bearer-token check behind every 401) in
 `AccessTest`, and `PairingCodes` (pairing codes, their expiry and tries, and
 the lockout after wrong codes) in `PairingCodesTest`, with an injected clock.
+`Rules` (which rule keeps a pop-up off the screen) is tested in `RulesTest`.
 So is the validation of what a paired client sends: `PlayRequest`
 (`/api/play`) in `PlayRequestTest` and `NotificationRequest` (`/api/notify`)
 in `NotificationRequestTest`, each with a valid request and every rejection

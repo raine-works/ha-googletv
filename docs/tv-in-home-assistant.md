@@ -8,7 +8,7 @@ Each TV is a device with these entities.
 
 | | |
 | :--- | :--- |
-| State | `off` (asleep), `playing` / `paused` (what the front app reports), else `on` |
+| State | `off` (asleep), `playing` / `paused` (what the front app reports), `idle` (the screensaver, nothing playing), else `on` |
 | Sources | Every app in the TV's launcher, then its HDMI inputs, by their names on the TV ("Xbox"; "HDMI 2" when unnamed). `source` is the input on screen, else the app in front. A device on HDMI-CEC's own input counts as its port's input |
 | Now playing | Title, artist or show and position, from the TV's media sessions, with no Cast needed |
 | Artwork | A song's cover (iTunes), a show's poster (TVmaze) or a film's poster (Google Play, else Wikipedia), else the app's icon. On an HDMI input: its icon on its colour (an Xbox's logo on Xbox green), with the input's name as the title |

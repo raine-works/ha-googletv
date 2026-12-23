@@ -13,7 +13,8 @@ key (debugging was turned off and on, or the TV was reset). Open the repair,
 be at the TV, and accept the prompt again.
 
 **The TV moved to a new address.** A discovered TV is followed by itself;
-otherwise use the integration's **Reconfigure**.
+otherwise, over ADB, use the integration's **Reconfigure**; a TV connected
+through its app alone is added again with its new address, which updates it.
 
 **A live notification is stuck.** Home Assistant takes it down when its
 entity changes, or with `googletv.dismiss_notifications`; on the TV, the

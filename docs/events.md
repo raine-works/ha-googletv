@@ -9,8 +9,8 @@ on Home Assistant's event bus, with the TV's `device_id`:
 | `notification_action` | `tag`, `action` | A notification's button was pressed |
 | `notification_dismissed` | `tag`, `by` (`remote`, `timeout`) | A tagged notification came down on the TV: Back, or its time ran out |
 | `notification_failed` | `tag`, `media` (`image`, `icon`, `video`, `webrtc`), `reason` | Something on a notification didn't load on the TV (a camera over WebRTC then falls back to HLS). Also logged as a warning, and on the event entity as **Couldn't load** |
-| `player` | `state` (`opened`, `playing`, `paused`, `closed`), `kind`, `title` | Home Assistant's media on the TV |
-| `dashboard` | `state` (`opened`, `closed`), `url` | A dashboard on the TV |
+| `player` | `state` (`opened`, `playing`, `paused`, `closed`), `kind` (but not when `closed`), `title` (when `opened`) | Home Assistant's media on the TV (an image only sends `closed`) |
+| `dashboard` | `state` (`opened`, `closed`), `url` (when `opened`) | A dashboard on the TV |
 | `state` | `change` (`screen`, `volume`) | The screen turned on or off, or the volume changed (the TV is read again at once) |
 | `apps` | `change` (`installed`, `uninstalled`, `changed`), `package` | An app was installed or uninstalled (the app list and buttons follow at once) |
 | `rules` | `popups`, `hidden_apps`, `hidden_inputs`, `blocked_apps`, `blocked_inputs`, … | A switch was flipped in the TV app (Home Assistant follows) |
