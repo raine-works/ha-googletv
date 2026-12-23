@@ -23,7 +23,7 @@ permissions:
 jobs:
   rules-audit:
     name: Rules audit
-    uses: raine-works/agents/.github/workflows/rules-audit.yml@2a9366354620618068a1c8a0f299f5169651dd57 # raine-works/agents master
+    uses: raine-works/agents/.github/workflows/rules-audit.yml@6294155c731d1fe27ad1f7f163fa350b1ddd6aa2 # raine-works/agents master
     secrets: inherit
     # with:
     #   rules: .raineworks/base.md AGENTS.md
