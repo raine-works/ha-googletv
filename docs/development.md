@@ -41,6 +41,12 @@ setup action (`.github/actions/setup`) read them (`python-version-file`,
 that nothing in CI names a version of its own. Use the same versions locally,
 and raise them on purpose, in a change of their own.
 
+The JDK's download must carry Adoptium's signature (`verify-signature: true` on
+every `actions/setup-java` step, which `tests/test_toolchain.py` checks): a
+signature that doesn't check out stops the build, rather than only warning, as
+this JDK builds the signed release. If Adoptium changes its signing key, builds
+fail until the new key is confirmed with Adoptium and the action is updated.
+
 ## Testing the TV app
 
 The TV app's access checks are plain Kotlin, tested with JUnit without a TV

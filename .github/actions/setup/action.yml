@@ -18,6 +18,8 @@ runs:
       with:
         distribution: temurin
         java-version-file: .java-version
+        # Without this, a JDK whose signature fails only gets a warning
+        verify-signature: true
     # Read-only: Claude's jobs run on master's ref, so a saved cache would reach the signed release build
     - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       with:

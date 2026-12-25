@@ -62,3 +62,17 @@ def test_workflows_read_the_pins() -> None:
         assert not re.search(r"^\s*(python|java)-version:", workflow, re.MULTILINE), (
             f"{name} names a version instead of reading the pin file"
         )
+
+
+def test_jdk_signature_is_enforced() -> None:
+    """Every JDK download fails the job if its signature doesn't check out."""
+    files = [_SETUP_ACTION, *_WORKFLOWS.glob("*.y*ml")]
+    steps = [
+        step
+        for path in files
+        for step in re.split(r"^\s*- ", path.read_text(encoding="utf-8"), flags=re.M)
+        if "uses: actions/setup-java@" in step
+    ]
+    assert len(steps) >= 3, "the TV app, Release and setup action each set up Java"
+    for step in steps:
+        assert re.search(r"^\s*verify-signature: true$", step, re.MULTILINE), step
