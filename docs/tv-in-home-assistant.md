@@ -15,7 +15,7 @@ Each TV is a device with these entities.
 | Volume | The TV's media volume as a level: set, step, mute. A level is reached by volume key presses (many TVs, TCL's among them, ignore Android's set-the-level call) |
 | Controls | Turn on / off, play, pause, stop, next, previous, select source |
 | Media | Browse and play Home Assistant's media, announcements, and apps, inputs and links: see [Media and dashboards](media-and-dashboards.md) |
-| Attributes | `app_id`, `app_name`, `apps` (package, name and icon), `inputs` (id, port, name, icon, kind, CEC device), `input`, `media_app`, `tv_bridge` (the TV app: `paired`, `installed` or `not_installed`) |
+| Attributes | `app_id`, `app_name`, `apps` (package, name and icon), `inputs` (id, port, name, icon, kind, CEC device), `input`, `media_app`, `tv_bridge` (the TV app: `paired`, `not_running` (paired, but it has stopped), `installed` or `not_installed`) |
 
 ## Activity
 

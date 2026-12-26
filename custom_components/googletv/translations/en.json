@@ -508,6 +508,10 @@
     "update_tv_app": {
       "title": "Update the TV app on {name}",
       "description": "The TV app on {name} is version {version}; this integration is {latest}. Home Assistant reaches {name} through the app alone, so it can't update it: install the latest app on the TV, or connect over ADB (the TV's ⋮ → Reconfigure) and Home Assistant keeps it up to date by itself."
+    },
+    "tv_app_stopped": {
+      "title": "The TV app on {name} doesn't stay running",
+      "description": "The TV app (Google TV by Raineworks) on {name} has stopped, and starting it over ADB didn't help, so notifications don't show there. Something on the TV may be blocking it: on a TCL TV, open Safety Guard and let the app start by itself (Auto launch, or App permissions); on others, look for a battery or background app setting. Then open the app on the TV once. This goes away when the app answers."
     }
   }
 }

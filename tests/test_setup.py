@@ -6,19 +6,22 @@ from Google Play, iTunes and TVmaze (``tests/fixtures``).
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 from datetime import timedelta
 import hashlib
 import json
 import pathlib
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 pytest.importorskip("pytest_homeassistant")
 
+import aiohttp  # noqa: E402
 from homeassistant.const import CONF_HOST, CONF_PORT  # noqa: E402
 from homeassistant.core import HomeAssistant  # noqa: E402
+from homeassistant.exceptions import HomeAssistantError  # noqa: E402
 from homeassistant.util import dt as dt_util  # noqa: E402
 from pytest_homeassistant.common import (  # noqa: E402
     MockConfigEntry,
@@ -26,10 +29,12 @@ from pytest_homeassistant.common import (  # noqa: E402
 )
 from pytest_homeassistant.test_util.aiohttp import (  # noqa: E402
     AiohttpClientMocker,
+    AiohttpClientMockResponse,
 )
 from test_parsers import LOTTS_TCL_POLL  # noqa: E402
 import voluptuous as vol  # noqa: E402
 
+from custom_components.googletv.adb import GoogleTvError  # noqa: E402
 from custom_components.googletv.const import (  # noqa: E402
     CONF_ONLINE_LOOKUPS,
     DOMAIN,
@@ -2815,3 +2820,218 @@ async def test_popups_switched_off_after_a_restart_while_the_tv_is_away(
     await hass.async_block_till_done()
     assert _bridge_calls(web, "/api/rules")[-1][2] == {"popups": False}
     assert hass.states.get("switch.lott_s_tv_pop_ups").state == "off"
+
+
+# A TV app that has stopped
+
+
+class StoppableApp:
+    """The TV app on a TV that stops it: only START over ADB brings it back."""
+
+    def __init__(self, client: AsyncMock, web: AiohttpClientMocker) -> None:
+        self.running = True
+        # Whether START works (something on the TV may block it)
+        self.starts = True
+        self.auth_error = False
+        self.shown: list[dict] = []
+        self.client = client
+        client.async_shell.side_effect = self._shell
+        web.post(f"{BRIDGE}/api/notify", side_effect=self._notify)
+        web.get(f"{BRIDGE}/api/info", side_effect=self._info)
+        web.get(f"{BRIDGE}/api/events", side_effect=self._events)
+
+    async def _shell(self, command: str) -> str:
+        if "com.raineworks.tvbridge.START" in command and self.starts:
+            self.running = True
+        return ""
+
+    def _answer(self, method, url, body: str, status: int = 200):
+        if not self.running:
+            raise aiohttp.ClientConnectorError(
+                MagicMock(), ConnectionRefusedError(111, "Connection refused")
+            )
+        return AiohttpClientMockResponse(method, url, status=status, text=body)
+
+    async def _notify(self, method, url, data):
+        if self.running and self.auth_error:
+            return self._answer(method, url, '{"error": "Not paired"}', 401)
+        reply = self._answer(method, url, '{"popup": true, "instance": "run-1"}')
+        self.shown.append(data)
+        return reply
+
+    async def _info(self, method, url, data):
+        return self._answer(method, url, json.dumps({"app_version": VERSION}))
+
+    async def _events(self, method, url, data):
+        return self._answer(method, url, '{"type": "hello", "instance": "run-1"}\n')
+
+    @property
+    def start_count(self) -> int:
+        """How many times it was started over ADB (its setup not counted)."""
+        return sum(
+            "tvbridge.START" in c.args[0]
+            for c in self.client.async_shell.await_args_list
+        )
+
+
+@pytest.fixture
+def app(client: AsyncMock, web: AiohttpClientMocker):
+    """A TV app that can stop, with no waiting for it to start."""
+    with (
+        patch("custom_components.googletv.coordinator.BRIDGE_START_CHECK_S", 0),
+        patch("custom_components.googletv.coordinator.BRIDGE_START_TIMEOUT_S", 0.05),
+    ):
+        yield StoppableApp(client, web)
+
+
+async def _notify_door(hass: HomeAssistant) -> None:
+    await hass.services.async_call(
+        DOMAIN,
+        "notify",
+        {"entity_id": "media_player.lott_s_tv", "message": "Door open"},
+        blocking=True,
+    )
+
+
+async def _until(condition) -> None:
+    """Wait for a background task (the event stream) to get there."""
+    async with asyncio.timeout(3):
+        while not condition():
+            await asyncio.sleep(0.01)
+
+
+def _tv_bridge(hass: HomeAssistant) -> str:
+    return hass.states.get("media_player.lott_s_tv").attributes["tv_bridge"]
+
+
+async def test_a_stopped_app_is_started_for_a_notification(
+    hass: HomeAssistant, client: AsyncMock, web: AiohttpClientMocker, app: StoppableApp
+) -> None:
+    await _paired(hass, client, web)
+    app.running = False
+    await _notify_door(hass)
+    assert app.start_count == 1
+    assert [n["message"] for n in app.shown] == ["Door open"]
+    # Even one the TV force-stopped, which gets no broadcast otherwise
+    command = client.async_shell.await_args_list[-1].args[0]
+    assert "--include-stopped-packages" in command
+
+
+async def test_notifications_at_once_share_one_start(
+    hass: HomeAssistant, client: AsyncMock, web: AiohttpClientMocker, app: StoppableApp
+) -> None:
+    await _paired(hass, client, web)
+    app.running = False
+    await asyncio.gather(_notify_door(hass), _notify_door(hass))
+    assert app.start_count == 1
+    assert len(app.shown) == 2
+
+
+async def test_an_app_that_doesnt_start_fails_as_before(
+    hass: HomeAssistant, client: AsyncMock, web: AiohttpClientMocker, app: StoppableApp
+) -> None:
+    await _paired(hass, client, web)
+    app.running = app.starts = False
+    with pytest.raises(HomeAssistantError, match="Can't reach the TV app"):
+        await _notify_door(hass)
+    assert _tv_bridge(hass) == "not_running"
+    # Not started again within the minute
+    with pytest.raises(HomeAssistantError, match="Can't reach the TV app"):
+        await _notify_door(hass)
+    assert app.start_count == 1
+
+
+async def test_a_failing_adb_connection_doesnt_hide_the_error(
+    hass: HomeAssistant, client: AsyncMock, web: AiohttpClientMocker, app: StoppableApp
+) -> None:
+    await _paired(hass, client, web)
+    app.running = False
+    client.async_shell.side_effect = GoogleTvError("closed")
+    with pytest.raises(HomeAssistantError, match="Can't reach the TV app"):
+        await _notify_door(hass)
+
+
+async def test_a_sleeping_tv_isnt_woken_to_start_the_app(
+    hass: HomeAssistant, client: AsyncMock, web: AiohttpClientMocker, app: StoppableApp
+) -> None:
+    entry = await _paired(hass, client, web)
+    client.async_get_state.return_value = replace(
+        parse_state(LOTTS_TCL_POLL), awake=False
+    )
+    await entry.runtime_data.async_refresh()
+    app.running = False
+    with pytest.raises(HomeAssistantError, match="Can't reach the TV app"):
+        await _notify_door(hass)
+    assert app.start_count == 0
+
+
+async def test_an_app_that_answers_isnt_started(
+    hass: HomeAssistant, client: AsyncMock, web: AiohttpClientMocker, app: StoppableApp
+) -> None:
+    await _paired(hass, client, web)
+    app.auth_error = True
+    with pytest.raises(HomeAssistantError):
+        await _notify_door(hass)
+    assert app.start_count == 0
+
+
+async def test_an_app_without_adb_isnt_started(
+    hass: HomeAssistant, web: AiohttpClientMocker
+) -> None:
+    entry = await _app_only(hass, web)
+    coordinator = entry.runtime_data
+    with patch.object(coordinator.client, "async_shell", AsyncMock()) as shell:
+        assert not await coordinator._async_start_bridge()
+    shell.assert_not_awaited()
+
+
+async def test_the_event_stream_starts_a_stopped_app(
+    hass: HomeAssistant, client: AsyncMock, web: AiohttpClientMocker, app: StoppableApp
+) -> None:
+    """With nothing to show, the app is brought back by itself."""
+    app.running = False
+    await _paired(hass, client, web)
+    await _until(lambda: app.running)
+    assert app.start_count == 1
+    await _until(lambda: _tv_bridge(hass) == "paired")
+
+
+async def test_an_app_that_stopped_in_standby_starts_when_the_tv_turns_on(
+    hass: HomeAssistant, client: AsyncMock, web: AiohttpClientMocker, app: StoppableApp
+) -> None:
+    app.running = False
+    client.async_get_state.return_value = replace(
+        parse_state(LOTTS_TCL_POLL), awake=False
+    )
+    entry = await _paired(hass, client, web)
+    await _until(lambda: _tv_bridge(hass) == "not_running")
+    assert app.start_count == 0
+    # On again: at once, not when the stream's next try is due
+    client.async_get_state.return_value = parse_state(LOTTS_TCL_POLL)
+    await entry.runtime_data.async_refresh()
+    await _until(lambda: _tv_bridge(hass) == "paired")
+    assert app.start_count == 1
+
+
+async def test_an_app_that_keeps_stopping_is_a_repair(
+    hass: HomeAssistant, client: AsyncMock, web: AiohttpClientMocker, app: StoppableApp
+) -> None:
+    from homeassistant.helpers import issue_registry as ir
+
+    entry = await _paired(hass, client, web)
+    coordinator = entry.runtime_data
+    issue = (DOMAIN, f"tv_app_stopped_{entry.entry_id}")
+    app.running = app.starts = False
+    for _ in range(3):
+        assert ir.async_get(hass).async_get_issue(*issue) is None
+        # A minute later
+        coordinator._bridge_start_at = None
+        with pytest.raises(HomeAssistantError):
+            await _notify_door(hass)
+    found = ir.async_get(hass).async_get_issue(*issue)
+    assert found.translation_placeholders == {"name": "Lott's TV"}
+    # Unblocked on the TV: it goes away
+    app.starts = True
+    coordinator._bridge_start_at = None
+    await _notify_door(hass)
+    assert ir.async_get(hass).async_get_issue(*issue) is None

@@ -29,6 +29,15 @@ attribute. `not_installed`: run **Install the TV app**. `installed` but not
 **Permissions**, **Pop-ups over other apps** must say Allowed (Home
 Assistant allows it when it installs the app).
 
+`not_running`: the TV has stopped the app. Over ADB, Home Assistant starts it
+again by itself while the TV is on (at most once a minute; a notification that
+finds it stopped waits for it, up to about 12 seconds). If that doesn't help
+three times in a row, a repair says so: something on the TV is blocking the
+app. On TCL TVs that's likely **Safety Guard**: open it and let Google TV by
+Raineworks start by itself (**Auto launch**, or **App permissions**; the name
+varies by model), then open the app once. Through the app alone, Home
+Assistant can't start it: open it on the TV.
+
 **A doorbell clip or `/media` image doesn't show.** Home Assistant signs
 its own links for the TV, but needs to know its address: set it in
 Settings → System → Network (the local address the TV can reach).
