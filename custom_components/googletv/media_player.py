@@ -457,7 +457,10 @@ class GoogleTvMediaPlayer(GoogleTvEntity, MediaPlayerEntity):
                 if i.id not in self.coordinator.data.hidden_inputs
             ],
             "input": state.input.id if state.awake and state.input else None,
-            "tv_bridge": "paired"
+            "tv_bridge": "not_running"
+            if self.coordinator.data.bridge_paired
+            and not self.coordinator.data.bridge_running
+            else "paired"
             if self.coordinator.data.bridge_paired
             else "installed"
             if self.coordinator.data.bridge_installed

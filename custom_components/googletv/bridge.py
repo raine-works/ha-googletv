@@ -45,6 +45,18 @@ class BridgeAuthError(BridgeError):
     """The app doesn't know the token (it was reinstalled, or forgot pairings)."""
 
 
+class BridgeUnreachableError(BridgeError):
+    """Nothing answers on the app's port: it isn't running (or the TV is away).
+
+    Only when no connection was made, so what was asked surely didn't happen
+    and can be asked again.
+    """
+
+
+# What aiohttp raises when no connection was made (refused, no route, timed out)
+NOT_CONNECTED = (aiohttp.ClientConnectorError, aiohttp.ConnectionTimeoutError)
+
+
 class BridgeClient:
     """The TV app's API on one TV."""
 
@@ -76,6 +88,10 @@ class BridgeClient:
                 if response.status >= 400:
                     raise BridgeError(reply.get("error", f"HTTP {response.status}"))
                 return reply
+        except NOT_CONNECTED as err:
+            raise BridgeUnreachableError(
+                f"Can't reach the TV app on {self.host}: {err}"
+            ) from err
         except (aiohttp.ClientError, TimeoutError, ValueError) as err:
             raise BridgeError(f"Can't reach the TV app on {self.host}: {err}") from err
 
@@ -98,6 +114,10 @@ class BridgeClient:
                         continue
                     if isinstance(event, dict):
                         yield event
+        except NOT_CONNECTED as err:
+            raise BridgeUnreachableError(
+                f"Can't reach the TV app on {self.host}: {err}"
+            ) from err
         except (aiohttp.ClientError, TimeoutError) as err:
             raise BridgeError(f"Event stream from {self.host} ended: {err}") from err
 

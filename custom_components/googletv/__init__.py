@@ -7,7 +7,11 @@ import contextlib
 from homeassistant.const import CONF_HOST, CONF_PORT, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import STORAGE_DIR, Store
 
@@ -166,6 +170,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: GoogleTvConfigEntry) ->
     The TV app takes its pop-ups down and forgets Home Assistant, if it's
     reachable.
     """
+    ir.async_delete_issue(hass, DOMAIN, f"tv_app_stopped_{entry.entry_id}")
     if token := entry.data.get(CONF_BRIDGE_TOKEN):
         bridge = BridgeClient(
             async_get_clientsession(hass), entry.data[CONF_HOST], token

@@ -58,6 +58,7 @@ from .bridge import (
     BridgeAuthError,
     BridgeClient,
     BridgeError,
+    BridgeUnreachableError,
     parse_pairing_file,
 )
 from .const import (
@@ -84,14 +85,26 @@ BRIDGE_DOWNLOAD_TIMEOUT = aiohttp.ClientTimeout(total=180)
 BRIDGE_PAIRING_ATTEMPTS = 6
 BRIDGE_PAIRING_RETRY_S = 2
 BRIDGE_PAIRING_BACKOFF = timedelta(minutes=5)
+# Starts the app's service. A force-stopped app gets no broadcast without the
+# flag, and some TVs' own "cleaners" (TCL's Safety Guard) force-stop apps
+BRIDGE_START_COMMAND = (
+    f"am broadcast -a {BRIDGE_PACKAGE}.START --include-stopped-packages"
+    f" -n {BRIDGE_PACKAGE}/.StartReceiver"
+)
 BRIDGE_SETUP_COMMANDS = (
     f"appops set {BRIDGE_PACKAGE} SYSTEM_ALERT_WINDOW allow",
     f"appops set {BRIDGE_PACKAGE} GET_USAGE_STATS allow",
     # Notification access: what other apps play, for the app on its own
     f"cmd notification allow_listener {BRIDGE_PACKAGE}/{BRIDGE_PACKAGE}.MediaListener",
     f"cmd deviceidle whitelist +{BRIDGE_PACKAGE}",
-    f"am broadcast -a {BRIDGE_PACKAGE}.START -n {BRIDGE_PACKAGE}/.StartReceiver",
+    BRIDGE_START_COMMAND,
 )
+# An app that has stopped is started at most this often, and given this long to
+# answer; after this many starts in a row that didn't help, a repair says so
+BRIDGE_START_RETRY = timedelta(minutes=1)
+BRIDGE_START_TIMEOUT_S = 12
+BRIDGE_START_CHECK_S = 1
+BRIDGE_START_FAILURES = 3
 
 # The TV app's event stream: tried again this soon after it ends, then less often
 EVENTS_RETRY_S = 5
@@ -156,6 +169,8 @@ class GoogleTvData:
     # The TV app (notifications): installed, and paired with
     bridge_installed: bool = False
     bridge_paired: bool = False
+    # It answers (False: installed and paired, but not running)
+    bridge_running: bool = True
     # Its version and build (the commit), as it reports them
     bridge_version: str | None = None
     bridge_build: str | None = None
@@ -223,6 +238,14 @@ class GoogleTvCoordinator(DataUpdateCoordinator[GoogleTvData]):
         # Installing the app now (asked when the TV was added)
         self.installing = False
         self._granted = False
+        # Whether nothing answers on the app's port; when it was last started,
+        # and how many starts in a row didn't help
+        self._bridge_down = False
+        self._bridge_start_at: datetime | None = None
+        self._bridge_start_lock = asyncio.Lock()
+        self._bridge_start_failures = 0
+        # Set to connect to the event stream now, not after its backoff
+        self._events_now = asyncio.Event()
         self._bridge_pairing = False
         self._bridge_retry_at: datetime | None = None
         self._launcher_apps: list[App] = []
@@ -306,6 +329,9 @@ class GoogleTvCoordinator(DataUpdateCoordinator[GoogleTvData]):
             self._pair_bridge_soon(now)
         if installed and self.bridge.token:
             self._check_live_soon(now)
+        if state.awake and self.data is not None and not self.data.state.awake:
+            # Just turned on: an app that stopped in standby is noticed now
+            self._events_now.set()
         return GoogleTvData(
             state=state,
             apps=self._named_apps(),
@@ -314,6 +340,7 @@ class GoogleTvCoordinator(DataUpdateCoordinator[GoogleTvData]):
             last_boot=self._last_boot,
             bridge_installed=installed,
             bridge_paired=installed and bool(self.bridge.token),
+            bridge_running=not self._bridge_down,
             bridge_version=self.bridge_info.get("version"),
             bridge_build=self.bridge_info.get("build"),
             hidden_apps=frozenset(self.hidden_apps),
@@ -818,6 +845,8 @@ class GoogleTvCoordinator(DataUpdateCoordinator[GoogleTvData]):
     @callback
     def async_start_events(self) -> None:
         """Listen to the TV app's events while the TV is set up."""
+        # From before a reload: raised again if starting the app still fails
+        ir.async_delete_issue(self.hass, DOMAIN, self._stopped_issue)
         self.config_entry.async_create_background_task(
             self.hass, self._async_events(), f"{DOMAIN} TV app events"
         )
@@ -834,18 +863,117 @@ class GoogleTvCoordinator(DataUpdateCoordinator[GoogleTvData]):
         """The event stream, kept open: connected again when it ends."""
         retry = EVENTS_RETRY_S
         while True:
+            self._events_now.clear()
             if self.bridge.token and (self.data is None or self.data.reachable):
                 try:
                     async for event in self.bridge.async_events():
                         retry = EVENTS_RETRY_S
+                        self._set_bridge_down(False)
                         self._async_handle_event(event)
                 except BridgeAuthError:
                     self._forget_pairing()
+                except BridgeUnreachableError as err:
+                    _LOGGER.debug("TV app events: %s", err)
+                    self._set_bridge_down(True)
+                    if await self._async_start_bridge():
+                        retry = EVENTS_RETRY_S
+                        continue
                 except BridgeError as err:
                     # An app from before 2.2 has no stream: tried now and then
                     _LOGGER.debug("TV app events: %s", err)
-            await asyncio.sleep(retry)
-            retry = min(retry * 2, EVENTS_MAX_RETRY_S)
+            try:
+                async with asyncio.timeout(retry):
+                    await self._events_now.wait()
+                retry = EVENTS_RETRY_S
+            except TimeoutError:
+                retry = min(retry * 2, EVENTS_MAX_RETRY_S)
+
+    @callback
+    def _set_bridge_down(self, down: bool) -> None:
+        """Whether the app answers, on the media player at once (tv_bridge)."""
+        if not down and self._bridge_start_failures:
+            self._bridge_start_failures = 0
+            ir.async_delete_issue(self.hass, DOMAIN, self._stopped_issue)
+        if down == self._bridge_down:
+            return
+        self._bridge_down = down
+        if self.data is not None:
+            self.data = replace(self.data, bridge_running=not down)
+            self.async_update_listeners()
+
+    @property
+    def _stopped_issue(self) -> str:
+        """The repair for an app that doesn't stay running."""
+        return f"tv_app_stopped_{self.config_entry.entry_id}"
+
+    async def _async_start_bridge(self) -> bool:
+        """Start the app over ADB when it has stopped; whether it answers now.
+
+        Some TVs stop apps in the background (in standby, or by not letting
+        them start with the TV), and nothing on the TV starts it again. Never
+        for a TV that's asleep (it would be woken for nothing), nor more than
+        once in BRIDGE_START_RETRY; callers at the same time share one start.
+        """
+        if (
+            self.app_only
+            or not self.bridge_installed
+            or self._updating is not None
+            or self.data is None
+            or not self.data.reachable
+            or not self.data.state.awake
+        ):
+            return False
+        if self._bridge_start_lock.locked():
+            async with self._bridge_start_lock:
+                return not self._bridge_down
+        async with self._bridge_start_lock:
+            now = dt_util.utcnow()
+            if (
+                self._bridge_start_at is not None
+                and now - self._bridge_start_at < BRIDGE_START_RETRY
+            ):
+                # Started a moment ago: worth another try unless that failed
+                return not self._bridge_down
+            self._bridge_start_at = now
+            _LOGGER.info("The TV app on %s has stopped: starting it", self.client.host)
+            try:
+                await self.client.async_shell(BRIDGE_START_COMMAND)
+            except GoogleTvError as err:
+                _LOGGER.debug("Can't start the TV app: %s", err)
+                self._set_bridge_down(True)
+                return False
+            if await self._async_bridge_answers():
+                self._set_bridge_down(False)
+                self._events_now.set()
+                return True
+            self._set_bridge_down(True)
+            self._bridge_start_failures += 1
+            if self._bridge_start_failures == BRIDGE_START_FAILURES:
+                _LOGGER.warning(
+                    "The TV app on %s doesn't stay running", self.client.host
+                )
+                ir.async_create_issue(
+                    self.hass,
+                    DOMAIN,
+                    self._stopped_issue,
+                    is_fixable=False,
+                    severity=ir.IssueSeverity.WARNING,
+                    translation_key="tv_app_stopped",
+                    translation_placeholders={"name": self.config_entry.title},
+                )
+            return False
+
+    async def _async_bridge_answers(self) -> bool:
+        """Wait for the app to answer, up to BRIDGE_START_TIMEOUT_S."""
+        try:
+            async with asyncio.timeout(BRIDGE_START_TIMEOUT_S):
+                while True:
+                    await asyncio.sleep(BRIDGE_START_CHECK_S)
+                    with contextlib.suppress(BridgeError):
+                        await self.bridge.async_info()
+                        return True
+        except TimeoutError:
+            return False
 
     @callback
     def _async_handle_event(self, event: dict[str, Any]) -> None:
@@ -973,22 +1101,14 @@ class GoogleTvCoordinator(DataUpdateCoordinator[GoogleTvData]):
         return {**reply, "tag": tag}
 
     async def _async_send(self, payload: dict[str, Any]) -> dict[str, Any]:
-        """Send a notification, telling the app what's on screen."""
-        if not self.bridge.token:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN, translation_key="bridge_not_paired"
-            )
-        state = self.data.state if self.data else None
-        if state and state.awake:
-            context = {"app": state.app}
-            if state.input:
-                context["input"] = state.input.id
-            payload = {"context": context, **payload}
-        if "webrtc" in payload and not await self._async_webrtc_ready():
-            # HLS, as before: the app can't open it itself
-            payload = {k: v for k, v in payload.items() if k != "webrtc"}
+        """Send a notification, starting the app first if it has stopped."""
         try:
-            reply = await self.bridge.async_notify(self._signed(payload))
+            try:
+                reply = await self._async_send_once(payload)
+            except BridgeUnreachableError:
+                if not await self._async_start_bridge():
+                    raise
+                reply = await self._async_send_once(payload)
         except BridgeAuthError as err:
             self._forget_pairing()
             raise HomeAssistantError(
@@ -1005,6 +1125,23 @@ class GoogleTvCoordinator(DataUpdateCoordinator[GoogleTvData]):
         if self._bridge_instance is None:
             self._bridge_instance = reply.get("instance")
         return reply
+
+    async def _async_send_once(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Send a notification, telling the app what's on screen."""
+        if not self.bridge.token:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="bridge_not_paired"
+            )
+        state = self.data.state if self.data else None
+        if state and state.awake:
+            context = {"app": state.app}
+            if state.input:
+                context["input"] = state.input.id
+            payload = {"context": context, **payload}
+        if "webrtc" in payload and not await self._async_webrtc_ready():
+            # HLS, as before: the app can't open it itself
+            payload = {k: v for k, v in payload.items() if k != "webrtc"}
+        return await self.bridge.async_notify(self._signed(payload))
 
     async def _async_webrtc_ready(self) -> bool:
         """Whether the app can open a camera over WebRTC: it gets the token once."""
