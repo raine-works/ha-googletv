@@ -3065,10 +3065,20 @@ async def test_an_empty_app_list_keeps_the_last_one(
 ) -> None:
     from custom_components.googletv.const import APPS_INTERVAL
 
+    # The TV's uptime moves with the clock: left behind, it reads as a restart
+    uptime = 90_000.0
+
+    def tick(seconds: float) -> None:
+        nonlocal uptime
+        uptime += seconds
+        freezer.tick(seconds)
+        _uptime(client, uptime)
+
+    _uptime(client, uptime)
     entry = await _paired(hass, client, web)
     sources = hass.states.get("media_player.lott_s_tv").attributes["source_list"]
     client.async_get_apps.return_value = []
-    freezer.tick(APPS_INTERVAL)
+    tick(APPS_INTERVAL.total_seconds())
     await _refresh(hass, entry)
     state = hass.states.get("media_player.lott_s_tv")
     assert state.attributes["tv_bridge"] == "paired"
@@ -3077,20 +3087,20 @@ async def test_an_empty_app_list_keeps_the_last_one(
     # Read again in seconds, then less often: a TV that never lists any isn't
     # asked every few seconds for good
     reads = client.async_get_apps.await_count
-    freezer.tick(5)
+    tick(5)
     await _refresh(hass, entry)
     assert client.async_get_apps.await_count == reads + 1
-    freezer.tick(5)
+    tick(5)
     await _refresh(hass, entry)
     assert client.async_get_apps.await_count == reads + 1
     # A good list ends it
     client.async_get_apps.return_value = [*APPS[1:], BRIDGE_APP]
-    freezer.tick(5)
+    tick(5)
     await _refresh(hass, entry)
     assert client.async_get_apps.await_count == reads + 2
     state = hass.states.get("media_player.lott_s_tv")
     assert "Netflix" not in state.attributes["source_list"]
-    freezer.tick(60)
+    tick(60)
     await _refresh(hass, entry)
     assert client.async_get_apps.await_count == reads + 2
 
