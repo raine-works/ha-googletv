@@ -101,4 +101,7 @@ from the name its device gives itself over HDMI-CEC:
 The TV is read every second: its screen and what's playing (about 100 ms of
 work on the TV), so playing, paused and the screen turning off show within a
 second. Every 5 seconds the full read adds the app, volume and inputs (and at
-once after a command). The app list and diagnostics every 10 minutes.
+once after a command). The app list and diagnostics every 10 minutes, and as
+soon as the TV has restarted. A list that comes back empty, or without apps it
+had while the TV is still starting (its first 2 minutes), isn't believed: the
+last one is kept and it's read again within seconds.

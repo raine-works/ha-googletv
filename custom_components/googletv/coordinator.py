@@ -63,6 +63,8 @@ from .bridge import (
 )
 from .const import (
     APPS_INTERVAL,
+    APPS_RETRY,
+    BOOT_SETTLE,
     CONF_BRIDGE_TOKEN,
     CONF_DASHBOARD_CONTROLS,
     CONF_DASHBOARD_TOKEN,
@@ -249,7 +251,11 @@ class GoogleTvCoordinator(DataUpdateCoordinator[GoogleTvData]):
         self._bridge_pairing = False
         self._bridge_retry_at: datetime | None = None
         self._launcher_apps: list[App] = []
-        self._apps_read_at: datetime | None = None
+        # When the app list is read next (None: now), how soon after one that
+        # can't be right, and whether a good one was ever read
+        self._apps_due_at: datetime | None = None
+        self._apps_retry = APPS_RETRY
+        self._apps_listed = False
         self._full_read_at: datetime | None = None
         self._last_boot: datetime | None = None
         self._diagnostics = Diagnostics()
@@ -300,17 +306,9 @@ class GoogleTvCoordinator(DataUpdateCoordinator[GoogleTvData]):
         try:
             now = dt_util.utcnow()
             state = await self._async_read_state(now)
-            if self._apps_read_at is None or now - self._apps_read_at >= APPS_INTERVAL:
-                first = self._apps_read_at is None
-                self._launcher_apps = await self.client.async_get_apps()
-                self._diagnostics = await self.client.async_get_diagnostics()
-                self._apps_read_at = now
-                self._after_apps_read()
-                if first:
-                    # Named before their buttons are made, which fixes their ids
-                    await self._async_first_listings()
-                else:
-                    self._look_up_listings()
+            self._note_boot(state, now)
+            if self._apps_due_at is None or now >= self._apps_due_at:
+                await self._async_read_apps(state, now)
         except GoogleTvAuthError as err:
             # The TV forgot Home Assistant's key: ask for it again (reauth)
             raise ConfigEntryAuthFailed(str(err)) from err
@@ -319,11 +317,6 @@ class GoogleTvCoordinator(DataUpdateCoordinator[GoogleTvData]):
         if self.data is not None and not self.data.reachable:
             _LOGGER.info("%s is back on the network", self.client.host)
         state = self._without_stale_input(state)
-        if state.uptime_ms:
-            boot = now - timedelta(milliseconds=state.uptime_ms)
-            # Read every second, it wobbles by a little; a restart moves it
-            if self._last_boot is None or abs(boot - self._last_boot) > BOOT_DRIFT:
-                self._last_boot = boot.replace(second=0, microsecond=0)
         installed = self.bridge_installed
         if installed and not self.bridge.token and not self.app_only:
             self._pair_bridge_soon(now)
@@ -346,6 +339,60 @@ class GoogleTvCoordinator(DataUpdateCoordinator[GoogleTvData]):
             hidden_apps=frozenset(self.hidden_apps),
             hidden_inputs=frozenset(self.hidden_inputs),
         )
+
+    @callback
+    def _note_boot(self, state: TvState, now: datetime) -> None:
+        """When the TV started; after a restart, its app list is read again."""
+        if not state.uptime_ms:
+            return
+        boot = now - timedelta(milliseconds=state.uptime_ms)
+        # Read every second, it wobbles by a little; a restart moves it
+        if self._last_boot is None or abs(boot - self._last_boot) > BOOT_DRIFT:
+            if self._last_boot is not None:
+                self._apps_due_at = None
+                self._apps_retry = APPS_RETRY
+            self._last_boot = boot.replace(second=0, microsecond=0)
+
+    async def _async_read_apps(self, state: TvState, now: datetime) -> None:
+        """Read the app list and diagnostics, and say when they're read next.
+
+        A TV that's shutting down or starting answers with no apps, or only some.
+        Such a list is a failed read, not apps uninstalled: the last one is kept
+        (the TV app still counts as installed) and it's read again in seconds.
+        """
+        apps = await self.client.async_get_apps()
+        self._diagnostics = await self.client.async_get_diagnostics()
+        uptime = timedelta(milliseconds=state.uptime_ms)
+        # Left until the list can be trusted (an unknown uptime: it can be now)
+        settling = max(BOOT_SETTLE - uptime, timedelta()) if uptime else timedelta()
+        if not apps or (settling and self._apps_missing(apps)):
+            _LOGGER.debug("%s gave %s apps: read again", self.client.host, len(apps))
+            # As soon as the TV has settled, whatever the retry has grown to
+            self._apps_due_at = now + min(self._apps_retry, settling or APPS_INTERVAL)
+            self._apps_retry = min(self._apps_retry * 2, APPS_INTERVAL)
+            return
+        was_installed = self.bridge_installed
+        self._launcher_apps = apps
+        self._apps_due_at = now + (settling or APPS_INTERVAL)
+        self._apps_retry = APPS_RETRY
+        self._after_apps_read()
+        if self.bridge_installed and not was_installed:
+            # Connected to (and started, if it has stopped) now
+            self._events_now.set()
+        if self._apps_listed:
+            self._look_up_listings()
+        else:
+            self._apps_listed = True
+            # Named before their buttons are made, which fixes their ids
+            await self._async_first_listings()
+
+    def _apps_missing(self, apps: list[App]) -> bool:
+        """Whether apps known to be on the TV aren't in ``apps``."""
+        known = {a.package for a in self._launcher_apps}
+        if self.bridge.token and not self.app_only:
+            # Paired, so it was installed (its own list leaves it out)
+            known.add(BRIDGE_PACKAGE)
+        return not known <= {a.package for a in apps}
 
     # The TV app: installing, pairing, notifications
 
@@ -796,7 +843,7 @@ class GoogleTvCoordinator(DataUpdateCoordinator[GoogleTvData]):
             # often have no settings screen for; kept running; started
             for command in BRIDGE_SETUP_COMMANDS:
                 await self.client.async_shell(command)
-        self._apps_read_at = None
+        self._apps_due_at = None
         self._bridge_retry_at = None
         self.installing = False
         if not self.bridge.token:
@@ -1023,7 +1070,7 @@ class GoogleTvCoordinator(DataUpdateCoordinator[GoogleTvData]):
             self.hass.async_create_task(self.async_request_refresh())
         elif kind == "apps":
             # Installed or uninstalled: the app list is read again now
-            self._apps_read_at = None
+            self._apps_due_at = None
             self.hass.async_create_task(self.async_request_refresh())
         data = {k: v for k, v in event.items() if k != "time"}
         entry = self.config_entry

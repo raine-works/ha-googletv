@@ -400,7 +400,7 @@ async def test_a_new_app_gets_a_button(
         *APPS,
         App("com.netflix.extra", "com.netflix.extra.Main", "Extra"),
     ]
-    coordinator._apps_read_at = None
+    coordinator._apps_due_at = None
     web.get(store_url("com.netflix.extra"), status=404)
     await coordinator.async_refresh()
     await hass.async_block_till_done()
@@ -846,7 +846,7 @@ async def test_a_wifi_signal_once_the_tv_is_on_wifi(
     client.async_get_diagnostics.return_value = parse_diagnostics(
         "@@net\nwlan0 10.0.4.20/24\n@@wifi\nRSSI: -61\n"
     )
-    entry.runtime_data._apps_read_at = None
+    entry.runtime_data._apps_due_at = None
     await entry.runtime_data.async_refresh()
     await hass.async_block_till_done()
     assert hass.states.get("sensor.lott_s_tv_wi_fi_signal").state == "-61"
@@ -3035,3 +3035,158 @@ async def test_an_app_that_keeps_stopping_is_a_repair(
     coordinator._bridge_start_at = None
     await _notify_door(hass)
     assert ir.async_get(hass).async_get_issue(*issue) is None
+
+
+# The TV restarting: its app list comes back empty, or cut short, for a while
+
+
+def _uptime(client: AsyncMock, seconds: float, awake: bool = True) -> None:
+    """The TV on for this long."""
+    client.async_get_state.return_value = replace(
+        parse_state(LOTTS_TCL_POLL), awake=awake, uptime_ms=int(seconds * 1000)
+    )
+
+
+def _install_issue(hass: HomeAssistant, entry: MockConfigEntry):
+    from homeassistant.helpers import issue_registry as ir
+
+    return ir.async_get(hass).async_get_issue(
+        DOMAIN, f"install_tv_app_{entry.entry_id}"
+    )
+
+
+async def _refresh(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    await entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+
+
+async def test_an_empty_app_list_keeps_the_last_one(
+    hass: HomeAssistant, client: AsyncMock, web: AiohttpClientMocker, freezer
+) -> None:
+    from custom_components.googletv.const import APPS_INTERVAL
+
+    entry = await _paired(hass, client, web)
+    sources = hass.states.get("media_player.lott_s_tv").attributes["source_list"]
+    client.async_get_apps.return_value = []
+    freezer.tick(APPS_INTERVAL)
+    await _refresh(hass, entry)
+    state = hass.states.get("media_player.lott_s_tv")
+    assert state.attributes["tv_bridge"] == "paired"
+    assert state.attributes["source_list"] == sources
+    assert _install_issue(hass, entry) is None
+    # Read again in seconds, then less often: a TV that never lists any isn't
+    # asked every few seconds for good
+    reads = client.async_get_apps.await_count
+    freezer.tick(5)
+    await _refresh(hass, entry)
+    assert client.async_get_apps.await_count == reads + 1
+    freezer.tick(5)
+    await _refresh(hass, entry)
+    assert client.async_get_apps.await_count == reads + 1
+    # A good list ends it
+    client.async_get_apps.return_value = [*APPS[1:], BRIDGE_APP]
+    freezer.tick(5)
+    await _refresh(hass, entry)
+    assert client.async_get_apps.await_count == reads + 2
+    state = hass.states.get("media_player.lott_s_tv")
+    assert "Netflix" not in state.attributes["source_list"]
+    freezer.tick(60)
+    await _refresh(hass, entry)
+    assert client.async_get_apps.await_count == reads + 2
+
+
+async def test_an_app_stopped_by_a_tv_restart_starts_in_seconds(
+    hass: HomeAssistant, client: AsyncMock, web: AiohttpClientMocker, app: StoppableApp
+) -> None:
+    """Without waiting for the app list's next turn, 10 minutes later."""
+    _uptime(client, 90_000)
+    # The list is due again at once: read as the TV shuts down
+    with patch("custom_components.googletv.coordinator.APPS_INTERVAL", timedelta()):
+        entry = await _paired(hass, client, web)
+        app.running = False
+        client.async_get_apps.return_value = []
+        await _refresh(hass, entry)
+    client.async_get_state.side_effect = GoogleTvError("No route to host")
+    await _refresh(hass, entry)
+    # Back, its list still empty
+    client.async_get_state.side_effect = None
+    _uptime(client, 20)
+    await _refresh(hass, entry)
+    await _until(lambda: app.start_count)
+    await _until(lambda: _tv_bridge(hass) == "paired")
+    assert app.start_count == 1
+    assert _install_issue(hass, entry) is None
+
+
+async def test_the_app_list_is_read_again_after_a_tv_restart(
+    hass: HomeAssistant, client: AsyncMock, web: AiohttpClientMocker, freezer
+) -> None:
+    """At once, and again once the TV has settled; one cut short isn't believed."""
+    _uptime(client, 90_000)
+    entry = await _paired(hass, client, web)
+    reads = client.async_get_apps.await_count
+    client.async_get_apps.return_value = APPS[:1]
+    freezer.tick(60)
+    _uptime(client, 20)
+    await _refresh(hass, entry)
+    assert client.async_get_apps.await_count == reads + 1
+    assert _tv_bridge(hass) == "paired"
+    assert _install_issue(hass, entry) is None
+    # Nor are the other apps' buttons removed
+    assert len(entry.runtime_data.data.apps) == len(APPS)
+    client.async_get_apps.return_value = [*APPS, BRIDGE_APP]
+    freezer.tick(5)
+    _uptime(client, 25)
+    await _refresh(hass, entry)
+    freezer.tick(95)
+    _uptime(client, 120)
+    await _refresh(hass, entry)
+    assert client.async_get_apps.await_count == reads + 3
+
+
+async def test_an_app_uninstalled_over_a_tv_restart(
+    hass: HomeAssistant, client: AsyncMock, web: AiohttpClientMocker, freezer
+) -> None:
+    """Believed once the TV has been on for a while."""
+    _uptime(client, 90_000)
+    entry = await _paired(hass, client, web)
+    client.async_get_apps.return_value = APPS
+    freezer.tick(60)
+    _uptime(client, 60)
+    await _refresh(hass, entry)
+    assert _tv_bridge(hass) == "paired"
+    freezer.tick(60)
+    _uptime(client, 120)
+    await _refresh(hass, entry)
+    assert _tv_bridge(hass) == "not_installed"
+    assert _install_issue(hass, entry) is not None
+
+
+async def test_an_uninstalled_tv_app_is_not_installed(
+    hass: HomeAssistant, client: AsyncMock, web: AiohttpClientMocker, freezer
+) -> None:
+    from custom_components.googletv.const import APPS_INTERVAL
+
+    entry = await _paired(hass, client, web)
+    client.async_get_apps.return_value = APPS
+    freezer.tick(APPS_INTERVAL)
+    await _refresh(hass, entry)
+    assert _tv_bridge(hass) == "not_installed"
+    assert _install_issue(hass, entry) is not None
+
+
+async def test_set_up_while_the_tv_starts(
+    hass: HomeAssistant, client: AsyncMock, web: AiohttpClientMocker, freezer
+) -> None:
+    """No apps yet: no repair, and their buttons come with the first good list."""
+    _uptime(client, 15)
+    client.async_get_apps.return_value = []
+    entry = await _set_up(hass, client)
+    assert _install_issue(hass, entry) is None
+    assert hass.states.get("button.lott_s_tv_app_netflix") is None
+    client.async_get_apps.return_value = APPS
+    freezer.tick(5)
+    _uptime(client, 20)
+    await _refresh(hass, entry)
+    assert hass.states.get("button.lott_s_tv_app_netflix") is not None
+    assert _install_issue(hass, entry) is not None
