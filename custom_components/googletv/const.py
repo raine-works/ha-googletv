@@ -44,6 +44,11 @@ SCAN_INTERVAL = timedelta(seconds=1)
 FULL_INTERVAL = timedelta(seconds=5)
 # How often the launcher's app list is read again (it changes on installs)
 APPS_INTERVAL = timedelta(minutes=10)
+# An app list that can't be right (empty, or cut short as the TV starts) is read
+# again this soon, then waiting twice as long each time, up to APPS_INTERVAL
+APPS_RETRY = timedelta(seconds=5)
+# How long after it starts a TV may still leave apps out of its list
+BOOT_SETTLE = timedelta(minutes=2)
 
 # How long the setup waits for someone to accept the TV's prompt
 AUTH_TIMEOUT_S = 60.0
